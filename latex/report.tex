@@ -1,0 +1,228 @@
+\documentclass{article}
+\usepackage[final]{adrl}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amsfonts,amssymb,mathtools}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{url}
+\urlstyle{same}
+\renewcommand{\bibfont}{\scriptsize}
+\setlength{\bibsep}{2pt plus 0.3ex}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+\setlength{\intextsep}{8pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{4pt}
+\setlength{\belowcaptionskip}{0pt}
+
+\title{AIM-AC: Action-Independent Magnitude Control\\for Fully Streaming Actor--Critic}
+\author{Robin Gieseke\\Leibniz Universit\"at Hannover\\\url{https://github.com/TheDarkchip/aim-ac}}
+\hypersetup{
+  pdftitle={AIM-AC: Action-Independent Magnitude Control for Fully Streaming Actor-Critic},
+  pdfauthor={Robin Gieseke},
+  pdfsubject={Final project report for Reinforcement Learning},
+  pdfkeywords={reinforcement learning, streaming actor-critic, policy-gradient normalization, action-independent magnitude control}
+}
+
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\clip}{\operatorname{clip}}
+\newcommand{\method}[1]{\textsc{#1}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Intentional policy updates choose a step size in units of policy change, but their score-norm denominator depends on the sampled action and can therefore alter the expected policy-gradient direction. I study a state-local alternative for small discrete action spaces: compute one common sensitivity scale from score vectors of all actions, then apply a strict one-transition actor--critic update. The resulting AIM-RMS and AIM-Max variants exactly preserve the conditional expected direction of the chosen preconditioned estimator; AIM-Max also bounds every first-order local log-probability change. Controlled bandit enumeration confirms the mechanism. In 180 classic-control evaluation runs with tuning seeds excluded, AIM-Max was the most consistent adaptive variant: it matched the best CartPole return, avoided failed seeds on all three tasks, and kept every observed one-step $|\Delta\log\pi|$ below 0.034. It did not beat a tuned fixed actor step on Acrobot, and AIM-RMS remained seed-sensitive. These results support action-independent magnitude control as a stability device, not as a general performance improvement.
+\end{abstract}
+
+\section{Question and background}
+Fully streaming reinforcement learning updates after each transition without a replay buffer or minibatch. This removes data storage and reuse, but it also exposes the learner to the full variation of individual gradients. Recent streaming methods made this regime practical through normalization and careful initialization~\citep{vasan2024deep,elsayed2024streaming}. Intentional Policy Gradient (IPG) goes one step further: it chooses a step size to induce a predictable change in the sampled action's log probability~\citep{sharifnassab2026intentional}. Its denominator contains the sampled score norm. Because the action is part of the sample, that normalization reweights actions inside the policy-gradient expectation and can change its direction.
+
+Expected Policy Gradients analytically averages actions to reduce estimator variance, while Many-Actions Policy Gradient approaches that expectation using additional action samples~\citep{ciosek2020expected,nauman2023manyactions}. AIM also enumerates discrete actions, but only to set a common scalar magnitude: it retains the one sampled actor direction. Trust Region Policy Optimization instead constrains a batch surrogate using average KL~\citep{schulman2015trpo}; AIM-Max provides only a state-local first-order bound inside one streaming update, not a global trust region or monotonic-improvement guarantee.
+
+This project asks: \emph{can an action-independent, state-local normalizer retain useful control of one-step policy changes without this additional direction distortion?} The study focuses on categorical policies, where all action scores can be computed exactly at the already observed state. It does not use extra environment interactions, replay, batches, or repeated updates.
+
+\section{AIM-AC}
+Let $g_a(s)=\nabla_\theta\log\pi_\theta(a\mid s)$. After transition $(s_t,a_t,r_t,s_{t+1})$, the shared TD signal is
+\begin{equation}
+\delta_t=r_t+\gamma(1-d_t)V_\phi(s_{t+1})-V_\phi(s_t),\qquad
+\widehat A_t=\clip\!\left(\frac{\delta_t}{m_{t-1}+\epsilon},-1,1\right),
+\end{equation}
+where $d_t$ marks a true termination; time-limit truncations bootstrap. The lagged scale is an exponential average of past absolute TD errors. With $q_0=0$ and $n$ completed updates,
+\begin{equation}
+q_n=\beta_m q_{n-1}+(1-\beta_m)|\delta_n|,\qquad
+m_n=q_n/(1-\beta_m^n),\qquad m_0=1.
+\end{equation}
+
+The critic uses the same normalized signal as every actor variant. Its exact update is
+\begin{equation}
+\phi_{t+1}=\phi_t+\operatorname{clipnorm}\!\left(\alpha_V\widehat A_t\nabla_\phi V_\phi(s_t),1\right),
+\label{eq:critic}
+\end{equation}
+where $\operatorname{clipnorm}(x,c)=x\min(1,c/\lVert x\rVert_2)$. Thus the target is one-step TD(0), but the parameter update is normalized, advantage-clipped, and norm-capped rather than raw fixed-step TD.
+
+\paragraph{Lagged diagonal preconditioner.}
+Let $u_0=0$ and let $g_t=g_{a_t}(s_t)$ be the sampled score. After completing update $t$, the implementation computes
+\begin{equation}
+u_t=\beta_Pu_{t-1}+(1-\beta_P)g_t\odot g_t,\qquad
+P_t=\operatorname{diag}\!\left(\frac{1}{\sqrt{u_t/(1-\beta_P^t)}+\epsilon}\right).
+\label{eq:preconditioner}
+\end{equation}
+At transition $t$, the actor uses $P_{t-1}$; before any history, $P_0=I$. Thus neither $P_{t-1}$ nor $m_{t-1}$ depends on the current action. The current-first order ablation instead advances both running statistics with the current transition: $q_t$ uses $|\delta_t|$ and Equation~\ref{eq:preconditioner} uses $g_t$. It then uses $m_t$ and $P_t$ to form the shared actor/critic signal and actor step.
+
+Define the all-action score Gram matrix
+\begin{equation}
+H_{ba}(s_t)=g_b(s_t)^\top P_{t-1}g_a(s_t).
+\end{equation}
+The two proposed variants are:
+\begin{align}
+c_{\rm RMS}(s_t)&=\left(\sum_a\pi(a\mid s_t)\sum_b\pi(b\mid s_t)H_{ba}^2\right)^{1/2}+\epsilon,
+\label{eq:rms}\\
+c_{\max}(s_t)&=\max_{a,b}|H_{ba}|+\epsilon.
+\label{eq:max}
+\end{align}
+\textbf{AIM-RMS} (Equation~\ref{eq:rms}) sets the policy-weighted root-mean-square sensitivity and is expected to be less conservative. \textbf{AIM-Max} (Equation~\ref{eq:max}) uses the worst cross-action sensitivity and is expected to suppress extreme local changes. Both use
+\begin{equation}
+\theta_{t+1}=\theta_t+\eta\widehat A_t\frac{P_{t-1}g_{a_t}(s_t)}{c(s_t)}.
+\label{eq:update}
+\end{equation}
+The sampled-IPG comparison replaces $c(s_t)$ by $g_{a_t}^\top P_{t-1}g_{a_t}+\epsilon$; the fixed comparison uses a tuned constant multiplier on $\widehat A_tP_{t-1}g_{a_t}$.
+
+\paragraph{What the variants guarantee.}
+Conditioned on $s_t$ and the pre-update history, $c(s_t)$ is common to all possible actions. Hence
+\begin{equation}
+\E[\Delta\theta_t\mid s_t,\mathcal H_t]=\frac{\eta}{c(s_t)}P_{t-1}\E_{a\sim\pi}[\widehat A(s_t,a)g_a(s_t)].
+\end{equation}
+AIM introduces no additional current-action reweighting. This is exact for the selected estimator; it does not remove critic bias, state weighting, or the direction change due to a non-identity $P_{t-1}$. For AIM-Max, a first-order expansion also yields
+$|\Delta\log\pi(b\mid s_t)|\leq\eta|\widehat A_t|$ for every output action $b$. This is a local linear statement, not an exact trust region.
+
+\section{Experimental design}
+\paragraph{Questions and hypotheses.}
+The primary question is whether a current-action-independent normalizer preserves useful one-step policy control in strict streaming learning. I preregistered three descriptive hypotheses: \textbf{H1}, AIM-RMS and AIM-Max preserve the reference conditional expected direction while sampled normalization can become anti-aligned; \textbf{H2}, AIM-Max produces the fewest extreme policy jumps and failed seeds; and \textbf{H3}, AIM-RMS learns faster than AIM-Max while remaining more stable than the fixed actor step.
+
+\paragraph{Exact diagnostics.}
+I enumerated every action in a two-action bandit over 97 initial probabilities, four reward ratios, four critic offsets, and three intended scales (4,656 scale-expanded configurations). Positive scale cannot change a direction, but the three proposed values remain explicit rows. Clipping makes 2,328 configurations have a zero reference update; cosine and sign are reported only when defined. A two-context, three-action extension swept 29 offsets and, for each AIM normalizer, crossed identity versus diagonal $P$ with lagged versus current-first order. Each pair starts from the same one-step TD-scale history (previous $|\delta|=1$); diagonal-$P$ rows also exhaust every possible previous action score. Identity-$P$ rows therefore isolate the TD-scale order effect. In the illustrative case with effective advantages $\widehat A_1:\widehat A_2=2:1$, sampled score normalization reverses the expected logit-difference update when $p^2\widehat A_1<(1-p)^2\widehat A_2$ (Figure~\ref{fig:mechanism}).
+
+\paragraph{Control study.}
+Experiments used Gymnasium~\citep{towers2024gymnasium} \texttt{CartPole-v1}, \texttt{Acrobot-v1}, and \texttt{MountainCar-v0}. Every method shared a 32-unit tanh actor, separate 32-unit critic, past-only running observation standardization clipped to $[-5,5]$, the normalized TD(0) critic in Equation~\ref{eq:critic}, $\gamma=0.99$, critic step $0.003$, and seeds within each study. Hidden layers used gain $\sqrt{2}$; policy and critic output gains were $0.01$ and $1$. Networks and gradients were implemented directly in NumPy~\citep{harris2020array}. Each transition caused exactly one actor and one critic update.
+
+The equal-budget pilot used seeds 0--2 and 20,000 transitions for $\{3\!\times\!10^{-4},3\!\times\!10^{-3},3\!\times\!10^{-2}\}$; mean episodic-return area-under-curve (AUC) selected one step per method/environment. The frozen fixed/sampled/RMS/Max steps were 0.0003/0.0003/0.03/0.003 on CartPole, 0.003/0.003/0.03/0.03 on Acrobot, and 0.003/0.03/0.03/0.03 on MountainCar. Shared constants were $\beta_m=\beta_P=0.999$ and $\epsilon=10^{-8}$. The main study used disjoint seeds 3--17, four methods, three environments, and 250,000 transitions (45M total). Acrobot ablations used seeds 18--27 for AIM-RMS versus AIM-Max, identity versus diagonal $P$, and lagged versus current-first statistics (15M). Final return is the mean of the last 20 episodes; intervals bootstrap the 15 seed-level values 10,000 times. A descriptive failure is final return below 100, $-250$, or $-150$ on CartPole, Acrobot, or MountainCar, respectively.
+
+AUC is the endpoint-extended trapezoidal episodic-return area divided by the transition budget. Local KL is $D_{\mathrm{KL}}(\pi_{\rm old}(\cdot\mid s_t)\Vert\pi_{\rm new}(\cdot\mid s_t))$, computed from stable log-softmax values. For recurring tails, I average each seed's 99th percentile; pooled maxima expose rarer events. Sensitivity imbalance is $I_t=\max_a|H_{aa}|/\min_{a:|H_{aa}|>\epsilon}|H_{aa}|$. Because $I_t$ is ill-conditioned near vanishing sensitivities, I report robust log-scale medians and retain its raw arithmetic mean only in the machine-readable table.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.88\linewidth]{../figures/exact_direction.pdf}
+\caption{\textbf{Exact direction diagnostic.} Sampled normalization can favor the worse action in the hatched region. AIM remains a positive rescaling of the reference expected direction.}
+\label{fig:mechanism}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.88\linewidth]{../figures/policy_change.pdf}
+\caption{\textbf{Policy-change scale.} Bars average 15 seed-level 99th percentiles. AIM-Max is lowest on CartPole and Acrobot; sampled normalization is lower on MountainCar but fails every seed.}
+\label{fig:policy-change}
+\end{figure}
+
+\section{Results}
+\paragraph{The exact property holds; update order matters.}
+Both AIM variants had cosine $1$ with the preconditioned reference in every non-degenerate lagged-order setting. Sampled normalization reversed 510/2,328 defined two-action configurations (21.9\%; 510/4,656 including zero-reference cases) and reached a three-action minimum/mean cosine of $-0.188/0.542$. In the matched-history order ablation, current-first RMS reached $-0.640/0.826$ and current-first Max $-0.629/0.774$ with diagonal $P$. With identity $P$, both reached $0.931/0.984$: the current TD-scale changed the weighting but did not reverse direction in this sweep. Current-first order can therefore introduce action dependence through $m_t$ alone, with further distortion when $P_t$ also uses the sampled score.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{../figures/learning_curves.pdf}
+\caption{Median 20-episode return with interquartile bands over 15 seeds. Methods use pilot-selected, then frozen, step sizes.}
+\label{fig:learning}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{../figures/final_returns.pdf}
+\caption{Final-return forest plot. Points are medians of the final 20 episodes over 15 seeds; horizontal lines are 95\% seed-bootstrap intervals. Higher is better.}
+\label{fig:final-returns}
+\end{figure}
+
+\paragraph{AIM-Max is stable, but not uniformly best.}
+AIM-Max tied fixed at the CartPole ceiling, had no failed seed, and was strongest on MountainCar (Figure~\ref{fig:final-returns}); fixed remained better on Acrobot. Sampled normalization failed on 2/15 CartPole seeds, 14/15 Acrobot seeds, and every MountainCar seed. AIM-RMS failure rates were 40\%, 13\%, and 47\% on the three tasks. Its median AUC was below AIM-Max in every environment, so H3 was not supported.
+
+Across CartPole, Acrobot, and MountainCar, AIM-Max's mean seed-level 99th-percentile maximum $|\Delta\log\pi|$ was $0.0030/0.0154/0.0191$. It was lowest on the first two tasks; sampled was slightly lower on MountainCar ($0.0170$) but failed every seed (Figure~\ref{fig:policy-change}). Pooled maxima tell the rarer-tail story: AIM-Max stayed below $0.034$ in all three environments, whereas sampled reached $1.84\!\times\!10^4$, $2.71\!\times\!10^4$, and $1.20\!\times\!10^7$. AIM-Max's maximum local KL stayed below $4.3\!\times\!10^{-4}$, while sampled maxima reached $5.60\!\times\!10^3$, $1.78\!\times\!10^4$, and $1.37\!\times\!10^5$. H2 is therefore supported for observed extremes and failures, but not for recurring p99 change on every task.
+
+The AIM-Max first-order bound had zero violations. Realized changes exceeded a 5\% nonlinear tolerance on 2/3.75M, 0/3.75M, and 8/3.75M updates.
+
+\begin{center}
+\vspace{-2pt}
+\begin{minipage}{\linewidth}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\renewcommand{\arraystretch}{0.86}
+\begin{tabular}{llrrrrr}
+\toprule
+Task & Method & AUC & Fail & KL$_{99}$ & $|\Delta\log\pi|_{99}$ & $\log_{10} I_{50/99}$ \\
+\midrule
+CartPole & Fixed   & $443.4$ & $0\%$   & $1.85e{-3}$ & $0.106$  & $2.4/10.7$ \\
+         & Sampled & $349.3$ & $13\%$  & $3.79e{-3}$ & $4.75$   & $0.5/9.8$  \\
+         & AIM-RMS & $178.1$ & $40\%$  & $4.14e{-4}$ & $0.0422$ & $0.0/10.7$ \\
+         & AIM-Max & $465.1$ & $0\%$   & $3.91e{-6}$ & $0.0030$ & $1.7/7.3$  \\
+\midrule
+Acrobot  & Fixed   & $-98.6$ & $0\%$   & $1.28e{-2}$ & $0.312$  & $3.3/11.1$ \\
+         & Sampled & $-384.2$& $93\%$  & $1.15e{-5}$ & $0.108$  & $0.3/3.3$  \\
+         & AIM-RMS & $-143.7$& $13\%$  & $2.11e{-4}$ & $0.0375$ & $0.6/11.0$ \\
+         & AIM-Max & $-120.7$& $0\%$   & $5.22e{-5}$ & $0.0154$ & $1.9/6.4$  \\
+\midrule
+MountainCar & Fixed   & $-146.2$& $47\%$  & $1.33e{-2}$ & $0.578$  & $2.7/11.9$ \\
+            & Sampled & $-199.1$& $100\%$ & $4.87e{-5}$ & $0.0170$ & $0.1/3.0$  \\
+            & AIM-RMS & $-156.6$& $47\%$  & $1.78e{-4}$ & $0.0351$ & $0.5/11.5$ \\
+            & AIM-Max & $-142.0$& $0\%$   & $6.11e{-5}$ & $0.0191$ & $4.4/11.2$ \\
+\bottomrule
+\end{tabular}
+\par\vspace{2pt}
+\textbf{Table 1:} Main-study metrics. AUC is a seed median; KL$_{99}$ and $|\Delta\log\pi|_{99}$ average seed-level p99s; $I_{50/99}$ gives medians across seeds of per-run median/p99 imbalance.
+\end{minipage}
+\vspace{-4pt}
+\end{center}
+
+\paragraph{Ablations qualify the mechanism.}
+\begin{center}
+\vspace{-2pt}
+\begin{minipage}{\linewidth}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\renewcommand{\arraystretch}{0.84}
+\begin{tabular}{lllrrr}
+\toprule
+Method & Preconditioner & Update order & Median & IQR & Failure \\
+\midrule
+AIM-Max & diagonal & past-only     & $-87.4$  & $6.7$   & $0\%$  \\
+AIM-Max & identity & past-only     & $-88.3$  & $7.8$   & $0\%$  \\
+AIM-Max & diagonal & current-first & $-89.4$  & $6.6$   & $0\%$  \\
+AIM-RMS & diagonal & past-only     & $-116.2$ & $408.8$ & $40\%$ \\
+AIM-RMS & identity & past-only     & $-133.0$ & $190.8$ & $30\%$ \\
+AIM-RMS & diagonal & current-first & $-88.5$  & $14.2$  & $20\%$ \\
+\bottomrule
+\end{tabular}
+\par\vspace{2pt}
+\textbf{Table 2:} Acrobot ablations over disjoint seeds 18--27 and 250k transitions per seed. Median and IQR summarize final 20-episode returns; higher is better. AIM-Max varied little across these choices. Current-first statistics improved AIM-RMS's median and spread here, although 2/10 seeds still failed.
+\end{minipage}
+\vspace{-4pt}
+\end{center}
+
+\section{Limitations and conclusion}
+The study covers one small MLP and three low-dimensional discrete-action tasks. All-action Gram computation costs $O(|\mathcal A|^2d)$ and is unsuitable for large or continuous action spaces without approximation. The critic is the shared normalized/clipped TD(0) rule in Equation~\ref{eq:critic}; eligibility traces, alternative critics, entropy regularization, and larger architectures were outside scope. Per-method pilot tuning reduces gross step-size mismatch, but three tuning seeds leave selection noise even though evaluation seeds are disjoint. Sensitivity imbalance becomes enormous near vanishing scores and should be read as a conditioning diagnostic, not a performance predictor. Finally, local log-probability control at one visited state is neither a global KL bound nor a monotonic-improvement guarantee.
+
+Within those limits, AIM-AC cleanly resolves the proposed mechanistic issue: a lagged all-action scalar preserves the conditional expected direction, and AIM-Max makes extreme local steps rare. The control results favor AIM-Max as a conservative streaming update, while also showing that predictable policy changes do not automatically beat a well-tuned fixed step. A useful next step is a sampled approximation to $c_{\max}$ or $c_{\rm RMS}$ that remains independent of the environment action but scales to larger action sets.
+
+\paragraph{Reproducibility.}
+The repository contains pinned dependencies, all YAML manifests and frozen pilot choices, exact-diagnostic CSVs, episode curves, every per-update diagnostic, final weights, complete resolved configurations, package/version metadata, analysis code, tests, a machine-readable metric schema, and the exact seed-aggregated learning-curve table. Raw runs retain protocol counters. The audit covers 45M main plus 15M ablation transitions, or 62.16M including the pilot, with one actor and critic update each. The implementation is original except for Gymnasium environments and standard NumPy/Matplotlib/SciPy utilities; the sampled baseline and update logic follow the cited formulation rather than copied code.
+
+\begingroup
+\bibliography{references}
+\bibliographystyle{plainnat}
+\endgroup
+
+\end{document}

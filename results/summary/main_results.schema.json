@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "bootstrap_rng_seed": 20260823,
+  "evaluation_seeds": [
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17
+  ],
+  "pilot_seeds_excluded": [
+    0,
+    1,
+    2
+  ],
+  "raw_diagnostics": "Per-update values remain in each run's diagnostics.npz. Sensitivity imbalance is the largest divided by smallest above-epsilon absolute diagonal cross-action sensitivity.",
+  "tables": {
+    "main_results.csv": {
+      "primary_key": [
+        "environment",
+        "method"
+      ],
+      "columns": {
+        "environment": "Gymnasium environment identifier.",
+        "method": "Actor step-size method identifier.",
+        "actor_step_size": "Frozen actor step size selected by the pilot.",
+        "n_evaluation_seeds": "Number of disjoint evaluation seeds in the row.",
+        "environment_transitions_per_seed": "Control transitions executed by each evaluation seed.",
+        "return_auc_per_environment_transition_seed_median": "Median across evaluation seeds of trapezoidal episodic-return area over episode-completion transitions, with first/last returns extended to the run endpoints, divided by the run transition budget.",
+        "final_20_episode_return_seed_median": "Median across seeds of each run's mean return over its final 20 completed episodes.",
+        "final_20_episode_return_seed_bootstrap_95_ci_low": "2.5th percentile of a 10,000-resample seed bootstrap of the final-return median.",
+        "final_20_episode_return_seed_bootstrap_95_ci_high": "97.5th percentile of a 10,000-resample seed bootstrap of the final-return median.",
+        "final_return_failure_threshold": "Environment-specific threshold applied to each seed's final-20-episode mean return.",
+        "final_return_seed_failure_rate": "Fraction of evaluation seeds strictly below final_return_failure_threshold.",
+        "diagnostic_update_count": "Total actor updates pooled across evaluation seeds for the row.",
+        "local_state_conditional_kl_update_mean": "Arithmetic mean across all updates of KL(pi_old(.|s) || pi_new(.|s)) at the current state.",
+        "local_state_conditional_kl_run_p99_seed_mean": "Mean across seeds of each run's 99th percentile local state-conditional KL.",
+        "local_state_conditional_kl_run_p99_seed_median": "Median across seeds of each run's 99th percentile local state-conditional KL.",
+        "local_state_conditional_kl_observed_max": "Maximum local state-conditional KL observed across every update and seed.",
+        "max_abs_delta_log_probability_update_mean": "Arithmetic mean across all updates of max_b |log pi_new(b|s)-log pi_old(b|s)|.",
+        "max_abs_delta_log_probability_run_p99_seed_mean": "Mean across seeds of each run's 99th percentile max absolute action log-probability change.",
+        "max_abs_delta_log_probability_run_p99_seed_median": "Median across seeds of each run's 99th percentile max absolute action log-probability change.",
+        "max_abs_delta_log_probability_observed_max": "Maximum action log-probability change observed across every update and seed.",
+        "first_order_bound_violation_count": "Number of AIM-Max updates flagged as violating its first-order bound; zero by definition for other methods.",
+        "first_order_bound_violation_transition_rate": "first_order_bound_violation_count divided by diagnostic_update_count.",
+        "nonlinear_bound_violation_count": "Number of AIM-Max updates whose realized change exceeded 1.05 times its first-order target; zero by definition for other methods.",
+        "nonlinear_bound_violation_transition_rate": "nonlinear_bound_violation_count divided by diagnostic_update_count.",
+        "sensitivity_imbalance_update_mean": "Non-robust arithmetic mean of the raw per-update ratio max(diag(|H|))/min_{diag(|H|)>epsilon}(diag(|H|)); retained for traceability.",
+        "sensitivity_imbalance_run_median_seed_median": "Median across seeds of each run's median raw sensitivity-imbalance ratio.",
+        "sensitivity_imbalance_run_p99_seed_median": "Median across seeds of each run's 99th percentile raw sensitivity-imbalance ratio.",
+        "log10_sensitivity_imbalance_run_median_seed_median": "Median across seeds of each run's median log10 raw sensitivity-imbalance ratio.",
+        "log10_sensitivity_imbalance_run_p99_seed_median": "Median across seeds of each run's 99th percentile log10 raw sensitivity-imbalance ratio.",
+        "instrumented_wall_seconds_per_run_mean": "Arithmetic mean wall-clock seconds across evaluation seeds. Every method runs the same all-action diagnostic instrumentation, so this is not a production-overhead benchmark.",
+        "instrumented_runtime_ratio_vs_fixed": "instrumented_wall_seconds_per_run_mean divided by the equally instrumented fixed-step mean in the same environment.",
+        "instrumented_runtime_difference_vs_fixed_percent": "100 times (instrumented_runtime_ratio_vs_fixed - 1); descriptive and hardware-specific."
+      }
+    },
+    "main_learning_curves.csv": {
+      "primary_key": [
+        "environment",
+        "method",
+        "environment_transition"
+      ],
+      "columns": {
+        "environment": "Gymnasium environment identifier.",
+        "method": "Actor step-size method identifier.",
+        "environment_transition": "Common evenly spaced interpolation grid in environment transitions.",
+        "return_20_episode_trailing_mean_seed_median": "Median across seeds of the plotted trailing-20-episode return curve; each seed is linearly interpolated between episode completions with its first and last smoothed values extended to the run endpoints.",
+        "return_20_episode_trailing_mean_seed_q25": "25th percentile across seeds of that plotted return curve.",
+        "return_20_episode_trailing_mean_seed_q75": "75th percentile across seeds of that plotted return curve.",
+        "n_evaluation_seeds": "Number of disjoint evaluation seeds contributing to the curve point."
+      }
+    }
+  }
+}

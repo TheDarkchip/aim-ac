@@ -1,0 +1,14 @@
+selection_metric: mean episodic-return AUC across pilot seeds [0, 1, 2]
+steps:
+  CartPole-v1/fixed: 0.0003
+  CartPole-v1/intentional: 0.0003
+  CartPole-v1/aim_rms: 0.03
+  CartPole-v1/aim_max: 0.003
+  Acrobot-v1/fixed: 0.003
+  Acrobot-v1/intentional: 0.003
+  Acrobot-v1/aim_rms: 0.03
+  Acrobot-v1/aim_max: 0.03
+  MountainCar-v0/fixed: 0.003
+  MountainCar-v0/intentional: 0.03
+  MountainCar-v0/aim_rms: 0.03
+  MountainCar-v0/aim_max: 0.03
