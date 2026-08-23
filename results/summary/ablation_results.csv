@@ -1,0 +1,7 @@
+method,preconditioner,statistic_order,median_final_return,iqr_final_return,failure_rate
+aim_rms,lagged,lagged,-116.15,408.8125,0.4
+aim_max,lagged,lagged,-87.35,6.737499999999997,0.0
+aim_rms,identity,lagged,-133.025,190.7625,0.3
+aim_max,identity,lagged,-88.3,7.799999999999997,0.0
+aim_rms,lagged,current,-236.425,409.1125,0.5
+aim_max,lagged,current,-86.3,8.087500000000006,0.0
